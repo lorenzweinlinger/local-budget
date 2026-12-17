@@ -1,7 +1,9 @@
 package com.localbudget.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,12 +72,19 @@ fun CategoryBadge(category: Category?, size: Dp = 40.dp) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun EntryRow(entry: Entry, currency: String, onClick: () -> Unit, showDate: Boolean = false) {
+fun EntryRow(
+    entry: Entry,
+    currency: String,
+    onClick: () -> Unit,
+    showDate: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

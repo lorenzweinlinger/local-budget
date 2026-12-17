@@ -1,16 +1,21 @@
 package com.localbudget.ui
 
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.localbudget.MainActivity
 import org.junit.Assert.assertTrue
@@ -19,14 +24,20 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/** Drives the real app UI: add an expense with the number pad and see it on every screen. */
+/** Drives the real app UI: add entries with the number pad, swipe between tabs, use the long-press menu. */
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w411dp-h891dp-xxhdpi")
 class AppSmokeTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    private fun waitForText(text: String) =
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun waitForNoText(text: String) =
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
+
     @Test fun addExpenseAndBrowseScreens() {
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Nothing here yet").fetchSemanticsNodes().isNotEmpty() }
+        waitForText("Nothing here yet")
         compose.onNodeWithTag("add_entry").performClick()
 
         compose.onNodeWithTag("save").assertIsNotEnabled()
@@ -35,41 +46,56 @@ class AppSmokeTest {
         compose.onNodeWithText("🍔  Eating out").performClick()
         compose.onNodeWithTag("note").performTextInput("Pizza")
         compose.onNodeWithTag("save").assertIsEnabled().performClick()
-        compose.waitForIdle()
 
         // Back on the overview: the entry shows up in "Recent".
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Today · Pizza").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Eating out").assertExists()
+        waitForText("Today · Pizza")
 
         // Add an income via the type toggle.
         compose.onNodeWithTag("add_entry").performClick()
         compose.onNodeWithTag("type_income").performClick()
         listOf('1', '0', '0').forEach { compose.onNodeWithTag("key_$it").performClick() }
         compose.onNodeWithTag("save").performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Salary").fetchSemanticsNodes().isNotEmpty() }
+        waitForText("Salary")
 
-        // Visit every tab to make sure they render.
-        compose.onNodeWithText("History").performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Today").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Stats").performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Statistics").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Recurring").performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("No recurring items").fetchSemanticsNodes().isNotEmpty() }
+        // Swipe from the overview to the history page.
+        compose.onNodeWithTag("pages").performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Search").assertIsDisplayed()
+
+        // Long-press an entry: delete it, then undo.
+        compose.onNodeWithText("Pizza").performTouchInput { longClick() }
+        compose.onNodeWithText("Delete").performClick()
+        waitForNoText("Pizza")
+        waitForText("Entry deleted")
+        compose.onNodeWithText("Undo").performClick()
+        waitForText("Pizza")
+
+        // Long-press → "Add again today" duplicates it.
+        compose.onNodeWithText("Pizza").performTouchInput { longClick() }
+        compose.onNodeWithText("Add again today").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Pizza").fetchSemanticsNodes().size == 2 }
+
+        // Tabs via the bottom bar.
+        compose.onNodeWithTag("tab_stats").performClick()
+        waitForText("Statistics")
+        compose.onNodeWithTag("tab_recurring").performClick()
+        waitForText("No recurring items")
 
         // Create a recurring bill.
         compose.onNodeWithTag("add_recurring").performClick()
         compose.onNodeWithText("Name").performTextInput("Rent")
         compose.onNodeWithText("Amount").performTextInput("900")
         compose.onNodeWithText("Save").performScrollTo().performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Bills & subscriptions").fetchSemanticsNodes().isNotEmpty() }
+        waitForText("Bills & subscriptions")
         assertTrue(compose.onAllNodesWithText("Rent").fetchSemanticsNodes().isNotEmpty())
 
-        // Settings opens from the overview.
-        compose.onNodeWithText("Overview").performClick()
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Set a monthly budget").fetchSemanticsNodes().isNotEmpty()
-        }
+        // Swipe back towards the overview, then open settings.
+        compose.onNodeWithTag("pages").performTouchInput { swipeRight() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Statistics").assertIsDisplayed()
+        compose.onNodeWithTag("tab_overview").performClick()
+        waitForText("Set a monthly budget")
         compose.onNodeWithContentDescription("Settings").performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Export backup").fetchSemanticsNodes().isNotEmpty() }
+        waitForText("Export backup")
     }
 }

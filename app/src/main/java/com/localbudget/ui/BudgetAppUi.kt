@@ -1,12 +1,17 @@
 package com.localbudget.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -32,12 +37,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -61,10 +66,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 object Routes {
-    const val OVERVIEW = "overview"
-    const val HISTORY = "history"
-    const val STATS = "stats"
-    const val BILLS = "bills"
+    /** The four swipeable main tabs (overview, history, stats, recurring). */
+    const val MAIN = "main"
     const val SETTINGS = "settings"
     const val CATEGORIES = "categories"
     const val ENTRY = "entry?id={id}&type={type}"
@@ -91,14 +94,17 @@ class Messenger(private val scope: CoroutineScope, val host: SnackbarHostState) 
 
 val LocalMessenger = staticCompositionLocalOf<Messenger> { error("No Messenger provided") }
 
-private data class TopLevel(val route: String, val label: String, val icon: ImageVector)
+private data class Tab(val label: String, val icon: ImageVector, val tag: String)
 
-private val topLevel = listOf(
-    TopLevel(Routes.OVERVIEW, "Overview", Icons.Default.Home),
-    TopLevel(Routes.HISTORY, "History", Icons.AutoMirrored.Filled.List),
-    TopLevel(Routes.STATS, "Stats", Icons.Default.PieChart),
-    TopLevel(Routes.BILLS, "Recurring", Icons.Default.Autorenew),
+private val tabs = listOf(
+    Tab("Overview", Icons.Default.Home, "tab_overview"),
+    Tab("History", Icons.AutoMirrored.Filled.List, "tab_history"),
+    Tab("Stats", Icons.Default.PieChart, "tab_stats"),
+    Tab("Recurring", Icons.Default.Autorenew, "tab_recurring"),
 )
+private const val PAGE_OVERVIEW = 0
+private const val PAGE_HISTORY = 1
+private const val PAGE_BILLS = 3
 
 @Composable
 fun BudgetAppUi(launchAction: StateFlow<String?>, onLaunchActionHandled: () -> Unit) {
@@ -108,14 +114,35 @@ fun BudgetAppUi(launchAction: StateFlow<String?>, onLaunchActionHandled: () -> U
     val messenger = remember(scope, snackbar) { Messenger(scope, snackbar) }
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
-    val showBottomBar = route == null || topLevel.any { it.route == route }
+    val onMain = route == null || route == Routes.MAIN
+
+    val transition = appContainer().settings.state.collectAsStateWithLifecycle().value.transition
+    val pager = rememberPagerState(pageCount = { tabs.size })
+    val pageAlpha = remember { Animatable(1f) }
+
+    /** Tapping a tab follows the transition setting; swiping always slides. */
+    fun goToPage(page: Int) {
+        if (page == pager.currentPage && !pager.isScrollInProgress) return
+        scope.launch(Dispatchers.Main.immediate) {
+            when (transition) {
+                ScreenTransition.NONE -> pager.scrollToPage(page)
+                ScreenTransition.FADE -> {
+                    pageAlpha.animateTo(0f, tween(90))
+                    pager.scrollToPage(page)
+                    pageAlpha.animateTo(1f, tween(130))
+                }
+                ScreenTransition.SLIDE -> pager.animateScrollToPage(page, animationSpec = tween(300))
+            }
+        }
+    }
+
+    // Back on a secondary tab returns to the overview before leaving the app.
+    BackHandler(enabled = onMain && pager.currentPage != PAGE_OVERVIEW) { goToPage(PAGE_OVERVIEW) }
 
     // A leftover snackbar must not cover the Save button of an editor screen.
     LaunchedEffect(route) {
-        if (!showBottomBar) snackbar.currentSnackbarData?.dismiss()
+        if (!onMain) snackbar.currentSnackbarData?.dismiss()
     }
-
-    val transition = appContainer().settings.state.collectAsStateWithLifecycle().value.transition
 
     val action by launchAction.collectAsStateWithLifecycle()
     LaunchedEffect(action) {
@@ -133,18 +160,19 @@ fun BudgetAppUi(launchAction: StateFlow<String?>, onLaunchActionHandled: () -> U
                 // On tab screens, keep the snackbar above the floating "Add" button so it never covers it.
                 SnackbarHost(
                     snackbar,
-                    modifier = if (showBottomBar) Modifier.padding(bottom = 80.dp) else Modifier.navigationBarsPadding(),
+                    modifier = if (onMain) Modifier.padding(bottom = 80.dp) else Modifier.navigationBarsPadding(),
                 )
             },
             bottomBar = {
-                if (showBottomBar) {
+                if (onMain) {
                     NavigationBar {
-                        topLevel.forEach { item ->
+                        tabs.forEachIndexed { index, tab ->
                             NavigationBarItem(
-                                selected = route == item.route,
-                                onClick = { nav.navigateTopLevel(item.route) },
-                                icon = { Icon(item.icon, contentDescription = null) },
-                                label = { Text(item.label) },
+                                selected = pager.currentPage == index,
+                                onClick = { goToPage(index) },
+                                icon = { Icon(tab.icon, contentDescription = null) },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag(tab.tag),
                             )
                         }
                     }
@@ -153,37 +181,39 @@ fun BudgetAppUi(launchAction: StateFlow<String?>, onLaunchActionHandled: () -> U
         ) { padding ->
             NavHost(
                 navController = nav,
-                startDestination = Routes.OVERVIEW,
+                startDestination = Routes.MAIN,
                 modifier = Modifier.padding(padding).consumeWindowInsets(padding),
                 enterTransition = { enterFor(transition, forward = true) },
                 exitTransition = { exitFor(transition, forward = true) },
                 popEnterTransition = { enterFor(transition, forward = false) },
                 popExitTransition = { exitFor(transition, forward = false) },
             ) {
-                composable(Routes.OVERVIEW) {
-                    OverviewScreen(
-                        onAddEntry = { nav.navigate(Routes.entry()) },
-                        onOpenEntry = { nav.navigate(Routes.entry(id = it)) },
-                        onOpenRecurring = { nav.navigate(Routes.recurring(it)) },
-                        onShowHistory = { nav.navigateTopLevel(Routes.HISTORY) },
-                        onShowBills = { nav.navigateTopLevel(Routes.BILLS) },
-                        onOpenSettings = { nav.navigate(Routes.SETTINGS) },
-                    )
-                }
-                composable(Routes.HISTORY) {
-                    HistoryScreen(
-                        onAddEntry = { nav.navigate(Routes.entry()) },
-                        onOpenEntry = { nav.navigate(Routes.entry(id = it)) },
-                    )
-                }
-                composable(Routes.STATS) {
-                    StatsScreen()
-                }
-                composable(Routes.BILLS) {
-                    BillsScreen(
-                        onAdd = { nav.navigate(Routes.recurring()) },
-                        onOpen = { nav.navigate(Routes.recurring(it)) },
-                    )
+                composable(Routes.MAIN) {
+                    HorizontalPager(
+                        state = pager,
+                        beyondViewportPageCount = 1,
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = pageAlpha.value }.testTag("pages"),
+                    ) { page ->
+                        when (page) {
+                            PAGE_OVERVIEW -> OverviewScreen(
+                                onAddEntry = { nav.navigate(Routes.entry()) },
+                                onOpenEntry = { nav.navigate(Routes.entry(id = it)) },
+                                onOpenRecurring = { nav.navigate(Routes.recurring(it)) },
+                                onShowHistory = { goToPage(PAGE_HISTORY) },
+                                onShowBills = { goToPage(PAGE_BILLS) },
+                                onOpenSettings = { nav.navigate(Routes.SETTINGS) },
+                            )
+                            PAGE_HISTORY -> HistoryScreen(
+                                onAddEntry = { nav.navigate(Routes.entry()) },
+                                onOpenEntry = { nav.navigate(Routes.entry(id = it)) },
+                            )
+                            2 -> StatsScreen()
+                            else -> BillsScreen(
+                                onAdd = { nav.navigate(Routes.recurring()) },
+                                onOpen = { nav.navigate(Routes.recurring(it)) },
+                            )
+                        }
+                    }
                 }
                 composable(
                     Routes.ENTRY,
@@ -221,40 +251,26 @@ fun BudgetAppUi(launchAction: StateFlow<String?>, onLaunchActionHandled: () -> U
     }
 }
 
-private val topLevelRoutes = topLevel.map { it.route }.toSet()
-
-/** Tabs never slide (that feels odd for a bottom bar); editors slide in from the side. */
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.isTabSwitch(): Boolean =
-    initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes
-
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.enterFor(
     transition: ScreenTransition,
     forward: Boolean,
-): EnterTransition = when {
-    transition == ScreenTransition.NONE -> EnterTransition.None
-    transition == ScreenTransition.FADE || isTabSwitch() -> fadeIn(tween(180))
-    else -> slideIntoContainer(
+): EnterTransition = when (transition) {
+    ScreenTransition.NONE -> EnterTransition.None
+    ScreenTransition.FADE -> fadeIn(tween(220))
+    ScreenTransition.SLIDE -> slideIntoContainer(
         if (forward) AnimatedContentTransitionScope.SlideDirection.Start else AnimatedContentTransitionScope.SlideDirection.End,
-        tween(250),
+        tween(300),
     )
 }
 
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.exitFor(
     transition: ScreenTransition,
     forward: Boolean,
-): ExitTransition = when {
-    transition == ScreenTransition.NONE -> ExitTransition.None
-    transition == ScreenTransition.FADE || isTabSwitch() -> fadeOut(tween(180))
-    else -> slideOutOfContainer(
+): ExitTransition = when (transition) {
+    ScreenTransition.NONE -> ExitTransition.None
+    ScreenTransition.FADE -> fadeOut(tween(220))
+    ScreenTransition.SLIDE -> slideOutOfContainer(
         if (forward) AnimatedContentTransitionScope.SlideDirection.Start else AnimatedContentTransitionScope.SlideDirection.End,
-        tween(250),
+        tween(300),
     )
-}
-
-private fun NavHostController.navigateTopLevel(route: String) {
-    navigate(route) {
-        popUpTo(graph.findStartDestination().id) { saveState = true }
-        launchSingleTop = true
-        restoreState = true
-    }
 }

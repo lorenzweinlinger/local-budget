@@ -79,7 +79,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 data class RecurringForm(
@@ -100,38 +99,32 @@ data class RecurringForm(
 
 class RecurringEditorViewModel(private val container: AppContainer, private val id: Long) : ViewModel() {
     private val repo = container.repository
-    private var original: Recurring? = null
 
-    private val _form = MutableStateFlow(RecurringForm())
+    // Loaded synchronously so the screen is complete on its first frame (see EntryViewModel).
+    private val original: Recurring? = if (id > 0) repo.recurring(id) else null
+
+    private val _form = MutableStateFlow(
+        original?.let { existing ->
+            RecurringForm(
+                loaded = true,
+                name = existing.name,
+                amountText = Money.toInput(existing.amount),
+                type = existing.type,
+                categoryId = existing.categoryId,
+                frequency = existing.frequency,
+                every = existing.every,
+                nextDate = existing.nextDate ?: LocalDate.now(),
+                endDate = existing.endDate,
+                active = existing.active,
+            )
+        } ?: RecurringForm(loaded = true),
+    )
     val form: StateFlow<RecurringForm> = _form
 
     val categories: StateFlow<List<Category>> = repo.observe { repo.categories() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.categories())
 
     val isNew: Boolean get() = id == 0L
-
-    init {
-        viewModelScope.launch {
-            val existing = if (id > 0) withContext(Dispatchers.IO) { repo.recurring(id) } else null
-            original = existing
-            _form.value = if (existing != null) {
-                RecurringForm(
-                    loaded = true,
-                    name = existing.name,
-                    amountText = Money.toInput(existing.amount),
-                    type = existing.type,
-                    categoryId = existing.categoryId,
-                    frequency = existing.frequency,
-                    every = existing.every,
-                    nextDate = existing.nextDate ?: LocalDate.now(),
-                    endDate = existing.endDate,
-                    active = existing.active,
-                )
-            } else {
-                RecurringForm(loaded = true)
-            }
-        }
-    }
 
     fun update(transform: (RecurringForm) -> RecurringForm) = _form.update(transform)
 

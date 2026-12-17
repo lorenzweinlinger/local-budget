@@ -53,7 +53,7 @@ import com.localbudget.ui.appViewModel
 import com.localbudget.ui.components.BudgetBar
 import com.localbudget.ui.components.CategoryBadge
 import com.localbudget.ui.components.EmptyState
-import com.localbudget.ui.components.EntryRow
+import com.localbudget.ui.components.EntryListItem
 import com.localbudget.ui.components.LabeledAmount
 import com.localbudget.ui.components.SectionHeader
 import com.localbudget.ui.components.amountColor
@@ -179,7 +179,7 @@ fun OverviewScreen(
                 }
             } else {
                 items(state.recent, key = { "e" + it.id }) { entry ->
-                    EntryRow(entry, state.currency, onClick = { onOpenEntry(entry.id) }, showDate = true)
+                    EntryListItem(entry, state.currency, onOpen = { onOpenEntry(entry.id) }, showDate = true)
                 }
             }
         }

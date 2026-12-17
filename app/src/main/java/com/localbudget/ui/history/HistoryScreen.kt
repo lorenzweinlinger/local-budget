@@ -2,9 +2,7 @@
 
 package com.localbudget.ui.history
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,7 +13,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -24,14 +21,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,10 +44,9 @@ import com.localbudget.data.Entry
 import com.localbudget.data.EntryType
 import com.localbudget.domain.Money
 import com.localbudget.domain.Periods
-import com.localbudget.ui.LocalMessenger
 import com.localbudget.ui.appViewModel
 import com.localbudget.ui.components.EmptyState
-import com.localbudget.ui.components.EntryRow
+import com.localbudget.ui.components.EntryListItem
 import com.localbudget.ui.components.PeriodSwitcher
 import com.localbudget.ui.components.friendlyDate
 import com.localbudget.ui.theme.LocalMoneyColors
@@ -66,7 +58,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 data class DayGroup(val date: LocalDate, val entries: List<Entry>) {
@@ -124,24 +115,12 @@ class HistoryViewModel(private val container: AppContainer) : ViewModel() {
     }
     fun setQuery(text: String) { query.value = text }
     fun setFilter(type: EntryType?) { filter.value = type }
-
-    fun delete(entry: Entry, onDeleted: () -> Unit) {
-        viewModelScope.launch {
-            repo.deleteEntry(entry.id)
-            onDeleted()
-        }
-    }
-
-    fun restore(entry: Entry) {
-        container.scope.launch { repo.restoreEntry(entry) }
-    }
 }
 
 @Composable
 fun HistoryScreen(onAddEntry: () -> Unit, onOpenEntry: (Long) -> Unit) {
     val vm = appViewModel { HistoryViewModel(it) }
     val state by vm.state.collectAsStateWithLifecycle()
-    val messenger = LocalMessenger.current
 
     Scaffold(
         topBar = {
@@ -267,43 +246,9 @@ fun HistoryScreen(onAddEntry: () -> Unit, onOpenEntry: (Long) -> Unit) {
                     }
                 }
                 items(day.entries, key = { "e" + it.id }) { entry ->
-                    SwipeToDelete(onDelete = {
-                        vm.delete(entry) {
-                            messenger.show("Entry deleted", "Undo") { vm.restore(entry) }
-                        }
-                    }) {
-                        EntryRow(entry, state.currency, onClick = { onOpenEntry(entry.id) })
-                    }
+                    EntryListItem(entry, state.currency, onOpen = { onOpenEntry(entry.id) })
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SwipeToDelete(onDelete: () -> Unit, content: @Composable () -> Unit) {
-    val state = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                onDelete()
-                true
-            } else {
-                false
-            }
-        },
-    )
-    SwipeToDismissBox(
-        state = state,
-        enableDismissFromStartToEnd = false,
-        backgroundContent = {
-            Box(
-                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 24.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onErrorContainer)
-            }
-        },
-    ) {
-        Surface(color = MaterialTheme.colorScheme.surface) { content() }
     }
 }

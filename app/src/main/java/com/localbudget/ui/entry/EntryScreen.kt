@@ -83,7 +83,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 data class EntryForm(
@@ -107,34 +106,29 @@ class EntryViewModel(
     initialType: EntryType,
 ) : ViewModel() {
     private val repo = container.repository
-    private var original: Entry? = null
 
-    private val _form = MutableStateFlow(EntryForm(type = initialType))
+    // Loaded synchronously (a single-row lookup) so the screen is complete on its first frame
+    // and screen transitions animate real content instead of an empty page.
+    private val original: Entry? = if (entryId > 0) repo.entry(entryId) else null
+
+    private val _form = MutableStateFlow(
+        original?.let { existing ->
+            EntryForm(
+                loaded = true,
+                id = existing.id,
+                type = existing.type,
+                input = Money.toInput(existing.amount),
+                categoryId = existing.categoryId,
+                note = existing.note,
+                date = existing.date,
+                recurringId = existing.recurringId,
+            )
+        } ?: EntryForm(loaded = true, type = initialType, categoryId = container.settings.lastCategory(initialType)),
+    )
     val form: StateFlow<EntryForm> = _form
 
     val categories: StateFlow<List<Category>> = repo.observe { repo.categories() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
-    init {
-        viewModelScope.launch {
-            val existing = if (entryId > 0) withContext(Dispatchers.IO) { repo.entry(entryId) } else null
-            original = existing
-            _form.value = if (existing != null) {
-                EntryForm(
-                    loaded = true,
-                    id = existing.id,
-                    type = existing.type,
-                    input = Money.toInput(existing.amount),
-                    categoryId = existing.categoryId,
-                    note = existing.note,
-                    date = existing.date,
-                    recurringId = existing.recurringId,
-                )
-            } else {
-                EntryForm(loaded = true, type = initialType, categoryId = container.settings.lastCategory(initialType))
-            }
-        }
-    }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.categories())
 
     fun press(key: Char) = _form.update { it.copy(input = Keypad.press(it.input, key)) }
     fun setType(type: EntryType) = _form.update {
