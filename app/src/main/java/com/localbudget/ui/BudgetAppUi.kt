@@ -8,6 +8,9 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
@@ -204,7 +207,13 @@ fun BudgetAppUi(launchAction: StateFlow<String?>, onLaunchActionHandled: () -> U
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+private object NeverScroll : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
+}
+
 /** The four main tabs: swipe between them, or tap the bottom bar. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MainPages(
     transition: ScreenTransition,
@@ -243,34 +252,42 @@ private fun MainPages(
     // Back on a secondary tab returns to the overview before leaving the app.
     BackHandler(enabled = pager.currentPage != PAGE_OVERVIEW) { goToPage(PAGE_OVERVIEW) }
 
+    // When returning from an editor, Android can hand keyboard focus to a button on a neighbouring
+    // page; the pager would then scroll to it. Only swipes and taps on the tab bar change the page:
+    // the pager gets a bring-into-view spec that never scrolls, the pages get the normal one back.
+    val pageBringIntoView = LocalBringIntoViewSpec.current
     Column(Modifier.fillMaxSize()) {
-        HorizontalPager(
-            state = pager,
-            beyondViewportPageCount = 1,
-            modifier = Modifier
-                .weight(1f)
-                .consumeWindowInsets(WindowInsets.navigationBars) // the bottom bar below handles them
-                .graphicsLayer { alpha = pageAlpha.value }
-                .testTag("pages"),
-        ) { page ->
-            when (page) {
-                PAGE_OVERVIEW -> OverviewScreen(
-                    onAddEntry = { navigate(Routes.entry()) },
-                    onOpenEntry = { navigate(Routes.entry(id = it)) },
-                    onOpenRecurring = { navigate(Routes.recurring(it)) },
-                    onShowHistory = { goToPage(PAGE_HISTORY) },
-                    onShowBills = { goToPage(PAGE_BILLS) },
-                    onOpenSettings = { navigate(Routes.SETTINGS) },
-                )
-                PAGE_HISTORY -> HistoryScreen(
-                    onAddEntry = { navigate(Routes.entry()) },
-                    onOpenEntry = { navigate(Routes.entry(id = it)) },
-                )
-                2 -> StatsScreen()
-                else -> BillsScreen(
-                    onAdd = { navigate(Routes.recurring()) },
-                    onOpen = { navigate(Routes.recurring(it)) },
-                )
+        CompositionLocalProvider(LocalBringIntoViewSpec provides NeverScroll) {
+            HorizontalPager(
+                state = pager,
+                beyondViewportPageCount = 1,
+                modifier = Modifier
+                    .weight(1f)
+                    .consumeWindowInsets(WindowInsets.navigationBars) // the bottom bar below handles them
+                    .graphicsLayer { alpha = pageAlpha.value }
+                    .testTag("pages"),
+            ) { page ->
+                CompositionLocalProvider(LocalBringIntoViewSpec provides pageBringIntoView) {
+                    when (page) {
+                        PAGE_OVERVIEW -> OverviewScreen(
+                            onAddEntry = { navigate(Routes.entry()) },
+                            onOpenEntry = { navigate(Routes.entry(id = it)) },
+                            onOpenRecurring = { navigate(Routes.recurring(it)) },
+                            onShowHistory = { goToPage(PAGE_HISTORY) },
+                            onShowBills = { goToPage(PAGE_BILLS) },
+                            onOpenSettings = { navigate(Routes.SETTINGS) },
+                        )
+                        PAGE_HISTORY -> HistoryScreen(
+                            onAddEntry = { navigate(Routes.entry()) },
+                            onOpenEntry = { navigate(Routes.entry(id = it)) },
+                        )
+                        2 -> StatsScreen()
+                        else -> BillsScreen(
+                            onAdd = { navigate(Routes.recurring()) },
+                            onOpen = { navigate(Routes.recurring(it)) },
+                        )
+                    }
+                }
             }
         }
         NavigationBar {
