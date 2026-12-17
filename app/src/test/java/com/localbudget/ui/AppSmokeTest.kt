@@ -1,6 +1,7 @@
 package com.localbudget.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -10,10 +11,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -90,9 +93,15 @@ class AppSmokeTest {
         assertTrue(compose.onAllNodesWithText("Rent").fetchSemanticsNodes().isNotEmpty())
 
         // Swipe back towards the overview, then open settings.
+        compose.onNodeWithTag("tab_recurring").assertIsSelected()
         compose.onNodeWithTag("pages").performTouchInput { swipeRight() }
         compose.waitForIdle()
-        compose.onNodeWithText("Statistics").assertIsDisplayed()
+        try {
+            compose.onNodeWithTag("tab_stats").assertIsSelected()
+            compose.onNodeWithText("Statistics").assertIsDisplayed()
+        } catch (e: AssertionError) {
+            throw AssertionError(e.message + "\n" + compose.onRoot().printToString(maxDepth = 6), e)
+        }
         compose.onNodeWithTag("tab_overview").performClick()
         waitForText("Set a monthly budget")
         compose.onNodeWithContentDescription("Settings").performClick()
