@@ -8,10 +8,12 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -33,7 +35,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -117,27 +123,8 @@ fun BudgetAppUi(launchAction: StateFlow<String?>, onLaunchActionHandled: () -> U
     val onMain = route == null || route == Routes.MAIN
 
     val transition = appContainer().settings.state.collectAsStateWithLifecycle().value.transition
-    val pager = rememberPagerState(pageCount = { tabs.size })
-    val pageAlpha = remember { Animatable(1f) }
-
-    /** Tapping a tab follows the transition setting; swiping always slides. */
-    fun goToPage(page: Int) {
-        if (page == pager.currentPage && !pager.isScrollInProgress) return
-        scope.launch(Dispatchers.Main.immediate) {
-            when (transition) {
-                ScreenTransition.NONE -> pager.scrollToPage(page)
-                ScreenTransition.FADE -> {
-                    pageAlpha.animateTo(0f, tween(90))
-                    pager.scrollToPage(page)
-                    pageAlpha.animateTo(1f, tween(130))
-                }
-                ScreenTransition.SLIDE -> pager.animateScrollToPage(page, animationSpec = tween(300))
-            }
-        }
-    }
-
-    // Back on a secondary tab returns to the overview before leaving the app.
-    BackHandler(enabled = onMain && pager.currentPage != PAGE_OVERVIEW) { goToPage(PAGE_OVERVIEW) }
+    // The selected tab survives opening an editor (which removes the pages from the screen).
+    var currentTab by rememberSaveable { mutableIntStateOf(PAGE_OVERVIEW) }
 
     // A leftover snackbar must not cover the Save button of an editor screen.
     LaunchedEffect(route) {
@@ -157,26 +144,11 @@ fun BudgetAppUi(launchAction: StateFlow<String?>, onLaunchActionHandled: () -> U
         Scaffold(
             contentWindowInsets = WindowInsets(0),
             snackbarHost = {
-                // On tab screens, keep the snackbar above the floating "Add" button so it never covers it.
+                // On the tab pages, keep the snackbar above the bottom bar and the floating "Add" button.
                 SnackbarHost(
                     snackbar,
-                    modifier = if (onMain) Modifier.padding(bottom = 80.dp) else Modifier.navigationBarsPadding(),
+                    modifier = Modifier.navigationBarsPadding().padding(bottom = if (onMain) 156.dp else 0.dp),
                 )
-            },
-            bottomBar = {
-                if (onMain) {
-                    NavigationBar {
-                        tabs.forEachIndexed { index, tab ->
-                            NavigationBarItem(
-                                selected = pager.currentPage == index,
-                                onClick = { goToPage(index) },
-                                icon = { Icon(tab.icon, contentDescription = null) },
-                                label = { Text(tab.label) },
-                                modifier = Modifier.testTag(tab.tag),
-                            )
-                        }
-                    }
-                }
             },
         ) { padding ->
             NavHost(
@@ -189,31 +161,12 @@ fun BudgetAppUi(launchAction: StateFlow<String?>, onLaunchActionHandled: () -> U
                 popExitTransition = { exitFor(transition, forward = false) },
             ) {
                 composable(Routes.MAIN) {
-                    HorizontalPager(
-                        state = pager,
-                        beyondViewportPageCount = 1,
-                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = pageAlpha.value }.testTag("pages"),
-                    ) { page ->
-                        when (page) {
-                            PAGE_OVERVIEW -> OverviewScreen(
-                                onAddEntry = { nav.navigate(Routes.entry()) },
-                                onOpenEntry = { nav.navigate(Routes.entry(id = it)) },
-                                onOpenRecurring = { nav.navigate(Routes.recurring(it)) },
-                                onShowHistory = { goToPage(PAGE_HISTORY) },
-                                onShowBills = { goToPage(PAGE_BILLS) },
-                                onOpenSettings = { nav.navigate(Routes.SETTINGS) },
-                            )
-                            PAGE_HISTORY -> HistoryScreen(
-                                onAddEntry = { nav.navigate(Routes.entry()) },
-                                onOpenEntry = { nav.navigate(Routes.entry(id = it)) },
-                            )
-                            2 -> StatsScreen()
-                            else -> BillsScreen(
-                                onAdd = { nav.navigate(Routes.recurring()) },
-                                onOpen = { nav.navigate(Routes.recurring(it)) },
-                            )
-                        }
-                    }
+                    MainPages(
+                        transition = transition,
+                        initialPage = currentTab,
+                        onPageSettled = { currentTab = it },
+                        navigate = { nav.navigate(it) },
+                    )
                 }
                 composable(
                     Routes.ENTRY,
@@ -246,6 +199,89 @@ fun BudgetAppUi(launchAction: StateFlow<String?>, onLaunchActionHandled: () -> U
                 composable(Routes.CATEGORIES) {
                     CategoriesScreen(onBack = { nav.popBackStack() })
                 }
+            }
+        }
+    }
+}
+
+/** The four main tabs: swipe between them, or tap the bottom bar. */
+@Composable
+private fun MainPages(
+    transition: ScreenTransition,
+    initialPage: Int,
+    onPageSettled: (Int) -> Unit,
+    navigate: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    // Re-created from [initialPage] whenever the pages come back from an editor, so the tab the
+    // user left from is shown again (rather than whatever the pager saved while leaving).
+    val pager = remember { PagerState(currentPage = initialPage, pageCount = { tabs.size }) }
+    val pageAlpha = remember { Animatable(1f) }
+
+    LaunchedEffect(pager) {
+        // Ignore layouts without a size (e.g. while the pages are being removed for an editor).
+        snapshotFlow { pager.settledPage to pager.layoutInfo.viewportSize.width }
+            .collect { (page, width) -> if (width > 0) onPageSettled(page) }
+    }
+
+    /** Tapping a tab follows the transition setting; swiping always slides. */
+    fun goToPage(page: Int) {
+        if (page == pager.currentPage && !pager.isScrollInProgress) return
+        scope.launch(Dispatchers.Main.immediate) {
+            when (transition) {
+                ScreenTransition.NONE -> pager.scrollToPage(page)
+                ScreenTransition.FADE -> {
+                    pageAlpha.animateTo(0f, tween(90))
+                    pager.scrollToPage(page)
+                    pageAlpha.animateTo(1f, tween(130))
+                }
+                ScreenTransition.SLIDE -> pager.animateScrollToPage(page, animationSpec = tween(300))
+            }
+        }
+    }
+
+    // Back on a secondary tab returns to the overview before leaving the app.
+    BackHandler(enabled = pager.currentPage != PAGE_OVERVIEW) { goToPage(PAGE_OVERVIEW) }
+
+    Column(Modifier.fillMaxSize()) {
+        HorizontalPager(
+            state = pager,
+            beyondViewportPageCount = 1,
+            modifier = Modifier
+                .weight(1f)
+                .consumeWindowInsets(WindowInsets.navigationBars) // the bottom bar below handles them
+                .graphicsLayer { alpha = pageAlpha.value }
+                .testTag("pages"),
+        ) { page ->
+            when (page) {
+                PAGE_OVERVIEW -> OverviewScreen(
+                    onAddEntry = { navigate(Routes.entry()) },
+                    onOpenEntry = { navigate(Routes.entry(id = it)) },
+                    onOpenRecurring = { navigate(Routes.recurring(it)) },
+                    onShowHistory = { goToPage(PAGE_HISTORY) },
+                    onShowBills = { goToPage(PAGE_BILLS) },
+                    onOpenSettings = { navigate(Routes.SETTINGS) },
+                )
+                PAGE_HISTORY -> HistoryScreen(
+                    onAddEntry = { navigate(Routes.entry()) },
+                    onOpenEntry = { navigate(Routes.entry(id = it)) },
+                )
+                2 -> StatsScreen()
+                else -> BillsScreen(
+                    onAdd = { navigate(Routes.recurring()) },
+                    onOpen = { navigate(Routes.recurring(it)) },
+                )
+            }
+        }
+        NavigationBar {
+            tabs.forEachIndexed { index, tab ->
+                NavigationBarItem(
+                    selected = pager.currentPage == index,
+                    onClick = { goToPage(index) },
+                    icon = { Icon(tab.icon, contentDescription = null) },
+                    label = { Text(tab.label) },
+                    modifier = Modifier.testTag(tab.tag),
+                )
             }
         }
     }
