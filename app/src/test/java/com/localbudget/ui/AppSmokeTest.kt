@@ -1,5 +1,7 @@
 package com.localbudget.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsEnabled
@@ -39,6 +41,22 @@ class AppSmokeTest {
     private fun waitForNoText(text: String) =
         compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
 
+    private val tabTags = listOf("tab_overview", "tab_history", "tab_stats", "tab_recurring")
+
+    /** Asserts the bottom bar shows [tag] as selected; on failure says what the screen shows instead. */
+    private fun assertTab(tag: String, step: String) {
+        compose.waitForIdle()
+        try {
+            compose.onNodeWithTag(tag).assertIsSelected()
+        } catch (e: AssertionError) {
+            val selected = tabTags.filter {
+                compose.onNodeWithTag(it).fetchSemanticsNode().config
+                    .getOrNull(SemanticsProperties.Selected) == true
+            }
+            throw AssertionError("$step: expected $tag, selected=$selected\n" + compose.onRoot().printToString(maxDepth = 8), e)
+        }
+    }
+
     @Test fun addExpenseAndBrowseScreens() {
         waitForText("Nothing here yet")
         compose.onNodeWithTag("add_entry").performClick()
@@ -62,7 +80,7 @@ class AppSmokeTest {
 
         // Swipe from the overview to the history page.
         compose.onNodeWithTag("pages").performTouchInput { swipeLeft() }
-        compose.waitForIdle()
+        assertTab("tab_history", "after swipe left")
         compose.onNodeWithContentDescription("Search").assertIsDisplayed()
 
         // Long-press an entry: delete it, then undo.
@@ -77,12 +95,15 @@ class AppSmokeTest {
         compose.onNodeWithText("Pizza").performTouchInput { longClick() }
         compose.onNodeWithText("Add again today").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Pizza").fetchSemanticsNodes().size == 2 }
+        assertTab("tab_history", "after long-press menu")
 
         // Tabs via the bottom bar.
         compose.onNodeWithTag("tab_stats").performClick()
         waitForText("Statistics")
+        assertTab("tab_stats", "after tapping stats")
         compose.onNodeWithTag("tab_recurring").performClick()
         waitForText("No recurring items")
+        assertTab("tab_recurring", "after tapping recurring")
 
         // Create a recurring bill.
         compose.onNodeWithTag("add_recurring").performClick()
@@ -93,15 +114,10 @@ class AppSmokeTest {
         assertTrue(compose.onAllNodesWithText("Rent").fetchSemanticsNodes().isNotEmpty())
 
         // Swipe back towards the overview, then open settings.
-        compose.onNodeWithTag("tab_recurring").assertIsSelected()
+        assertTab("tab_recurring", "after saving a recurring item")
         compose.onNodeWithTag("pages").performTouchInput { swipeRight() }
-        compose.waitForIdle()
-        try {
-            compose.onNodeWithTag("tab_stats").assertIsSelected()
-            compose.onNodeWithText("Statistics").assertIsDisplayed()
-        } catch (e: AssertionError) {
-            throw AssertionError(e.message + "\n" + compose.onRoot().printToString(maxDepth = 6), e)
-        }
+        assertTab("tab_stats", "after swipe right")
+        compose.onNodeWithText("Statistics").assertIsDisplayed()
         compose.onNodeWithTag("tab_overview").performClick()
         waitForText("Set a monthly budget")
         compose.onNodeWithContentDescription("Settings").performClick()
