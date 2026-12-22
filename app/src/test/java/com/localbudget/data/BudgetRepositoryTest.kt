@@ -3,6 +3,7 @@ package com.localbudget.data
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.localbudget.domain.Frequency
+import com.localbudget.domain.Period
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -90,6 +91,66 @@ class BudgetRepositoryTest {
         assertEquals(3, entries.size)
         assertTrue(entries.all { it.recurringId == rent.id && it.note == "Rent" })
         assertEquals(1, repo.processRecurring(d("2026-12-01")))
+    }
+
+    private fun bill(name: String, amount: Long, start: String, frequency: Frequency = Frequency.MONTHLY, active: Boolean = true) = Recurring(
+        name = name, type = EntryType.EXPENSE, amount = amount, categoryId = null, frequency = frequency, every = 1,
+        startDate = d(start), endDate = null, postedCount = 0, active = active,
+    )
+
+    @Test fun budgetSetsMoneyAsideForBillsStillDue() = runBlocking {
+        val settings = AppSettings(currency = "EUR", periodStartDay = 1, monthlyBudget = 100000)
+        val november = Period(d("2026-11-01"), d("2026-11-30"))
+        repo.saveRecurring(bill("Rent", 50000, "2026-11-01")) // booked on the 1st, next one is outside November
+        repo.saveRecurring(bill("Gym", 3000, "2026-11-25"))
+        repo.saveRecurring(bill("Cleaner", 1000, "2026-11-22", Frequency.WEEKLY)) // due on the 22nd and 29th
+        repo.saveRecurring(bill("Paused", 9999, "2026-11-25", active = false))
+        repo.processRecurring(d("2026-11-21"))
+        repo.saveEntry(Entry(type = EntryType.EXPENSE, amount = 20000, categoryId = null, note = "", date = d("2026-11-10")))
+
+        val before = repo.budgetStatus(settings, november, d("2026-11-21"))!!
+        assertEquals(70000L, before.spent)
+        assertEquals(5000L, before.billsDue)
+        assertEquals(25000L, before.left)
+        assertEquals(2500L, before.perDay) // 10 days including today
+        assertEquals(50000L, repo.recurringExpenses(november.start, november.endInclusive))
+
+        // Booking the bills moves money from "due" to "spent"; what's left doesn't jump.
+        repo.processRecurring(d("2026-11-30"))
+        val after = repo.budgetStatus(settings, november, d("2026-11-30"))!!
+        assertEquals(0L, after.billsDue)
+        assertEquals(before.left, after.left)
+
+        assertNull(repo.budgetStatus(settings.copy(monthlyBudget = 0), november))
+    }
+
+    @Test fun projectionCountsBillsOnce() {
+        // 600 rent booked, 50 still due, 100 of daily spending in 10 of 30 days -> 300 for the month.
+        assertEquals(95000L, Projection.total(60000, 5000, 10000, daysElapsed = 10, totalDays = 30))
+        assertEquals(65000L, Projection.total(60000, 5000, 0, daysElapsed = 0, totalDays = 30))
+    }
+
+    @Test fun suggestsRepeatedEntriesAndNotes() = runBlocking {
+        suspend fun add(note: String, amount: Long, date: String, category: Category = groceries()) =
+            repo.saveEntry(Entry(type = category.type, amount = amount, categoryId = category.id, note = note, date = d(date)))
+        val eatingOut = repo.categories().first { it.name == "Eating out" }
+        add("Coffee", 320, "2026-11-01")
+        add("coffee", 320, "2026-11-05", eatingOut)
+        add("Coffee", 320, "2026-11-08", eatingOut)
+        add("Milk", 129, "2026-11-08")
+        add("Salary", 300000, "2026-11-01", salary())
+
+        val quick = repo.quickFills(EntryType.EXPENSE, since = d("2026-10-01")).single()
+        assertEquals(320L, quick.amount)
+        assertEquals("Eating out", quick.category.name)
+        assertTrue(repo.quickFills(EntryType.EXPENSE, since = d("2026-11-07")).isEmpty())
+
+        val notes = repo.noteSuggestions(EntryType.EXPENSE, "")
+        assertEquals(listOf("Coffee", "Milk"), notes.map { it.note })
+        assertEquals(eatingOut.id, notes.first().categoryId) // the most recently used category
+        assertEquals(listOf("Milk"), repo.noteSuggestions(EntryType.EXPENSE, "mi").map { it.note })
+        assertTrue(repo.noteSuggestions(EntryType.EXPENSE, "milk").isEmpty()) // already complete
+        assertEquals(2, repo.entriesInCategory(EntryType.EXPENSE, eatingOut.id, d("2026-11-01"), d("2026-11-30")).size)
     }
 
     @Test fun pausedRecurringIsNotBooked() = runBlocking {

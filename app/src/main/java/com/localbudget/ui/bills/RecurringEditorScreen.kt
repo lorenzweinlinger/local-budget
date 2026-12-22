@@ -8,11 +8,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -22,11 +25,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -38,9 +39,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,6 +52,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -70,8 +72,14 @@ import com.localbudget.domain.Recurrence
 import com.localbudget.ui.LocalMessenger
 import com.localbudget.ui.appContainer
 import com.localbudget.ui.appViewModel
+import com.localbudget.ui.components.CategoryGrid
 import com.localbudget.ui.components.DatePickerFor
+import com.localbudget.ui.components.TypeSwitch
+import com.localbudget.ui.components.currencyPrefix
+import com.localbudget.ui.components.currencySuffix
 import com.localbudget.ui.components.friendlyDate
+import com.localbudget.ui.components.isAmountInput
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -79,7 +87,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 
 data class RecurringForm(
     val loaded: Boolean = false,
@@ -178,10 +185,25 @@ fun RecurringEditorScreen(recurringId: Long, onDone: () -> Unit) {
     if (!form.loaded) return
     val selected = vm.effectiveCategory(form, categories)
 
+    val save: () -> Unit = {
+        scope.launch(Dispatchers.Main.immediate) {
+            if (vm.save()) {
+                messenger.show(if (vm.isNew) "Recurring item added" else "Recurring item saved")
+                onDone()
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (vm.isNew) "New recurring item" else "Edit recurring item") },
+                title = {
+                    TypeSwitch(
+                        form.type,
+                        onChange = { type -> vm.update { if (it.type == type) it else it.copy(type = type, categoryId = null) } },
+                        Modifier.fillMaxWidth().padding(end = 12.dp),
+                    )
+                },
                 navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.Default.Close, contentDescription = "Close") } },
                 actions = {
                     if (!vm.isNew) {
@@ -192,125 +214,81 @@ fun RecurringEditorScreen(recurringId: Long, onDone: () -> Unit) {
                 },
             )
         },
+        bottomBar = {
+            Button(
+                onClick = save,
+                enabled = form.valid,
+                modifier = Modifier.navigationBarsPadding().imePadding().fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp).height(56.dp).testTag("save_recurring"),
+            ) {
+                Text(if (vm.isNew) "Add recurring item" else "Save", style = MaterialTheme.typography.titleMedium)
+            }
+        },
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                listOf(EntryType.EXPENSE to "Expense", EntryType.INCOME to "Income").forEachIndexed { i, (type, label) ->
-                    SegmentedButton(
-                        selected = form.type == type,
-                        onClick = { vm.update { it.copy(type = type, categoryId = null) } },
-                        shape = SegmentedButtonDefaults.itemShape(i, 2),
-                    ) { Text(label) }
-                }
-            }
-            OutlinedTextField(
-                value = form.name,
-                onValueChange = { v -> vm.update { it.copy(name = v.take(60)) } },
-                label = { Text("Name") },
-                placeholder = { Text(if (form.type == EntryType.EXPENSE) "e.g. Rent, Netflix, Gym" else "e.g. Salary") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = form.amountText,
-                onValueChange = { v ->
-                    if (v.isEmpty() || v.matches(Regex("""\d{0,9}([.,]\d{0,2})?"""))) vm.update { it.copy(amountText = v) }
-                },
-                label = { Text("Amount") },
-                prefix = { Text(Money.symbol(currency) + " ") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Text("Category", style = MaterialTheme.typography.titleSmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                categories.filter { it.type == form.type }.forEach { c ->
-                    FilterChip(
-                        selected = c.id == selected?.id,
-                        onClick = { vm.update { it.copy(categoryId = c.id) } },
-                        label = { Text("${c.emoji}  ${c.name}") },
-                    )
-                }
-            }
-
-            Text("Schedule", style = MaterialTheme.typography.titleSmall)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Every", modifier = Modifier.padding(end = 8.dp))
-                IconButton(onClick = { vm.update { it.copy(every = (it.every - 1).coerceAtLeast(1)) } }) {
-                    Icon(Icons.Default.Remove, contentDescription = "Less often")
-                }
-                Text(form.every.toString(), style = MaterialTheme.typography.titleMedium)
-                IconButton(onClick = { vm.update { it.copy(every = (it.every + 1).coerceAtMost(52)) } }) {
-                    Icon(Icons.Default.Add, contentDescription = "More")
-                }
-                Spacer(Modifier.width(8.dp))
-                FrequencyPicker(form.frequency, form.every) { f -> vm.update { it.copy(frequency = f) } }
-            }
-            Text(
-                Recurrence.describe(form.frequency, form.every),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Next date", modifier = Modifier.width(96.dp))
-                AssistChip(
-                    onClick = { pickNext = true },
-                    label = { Text(friendlyDate(form.nextDate)) },
-                    leadingIcon = { Icon(Icons.Default.DateRange, contentDescription = null) },
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 4.dp)) {
+                OutlinedTextField(
+                    value = form.name,
+                    onValueChange = { v -> vm.update { it.copy(name = v.take(60)) } },
+                    label = { Text("Name") },
+                    placeholder = { Text(if (form.type == EntryType.EXPENSE) "Rent, gym, …" else "Salary, …", maxLines = 1) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
+                    modifier = Modifier.weight(1.4f),
+                )
+                OutlinedTextField(
+                    value = form.amountText,
+                    onValueChange = { v -> if (isAmountInput(v)) vm.update { it.copy(amountText = v) } },
+                    label = { Text("Amount") },
+                    prefix = currencyPrefix(currency),
+                    suffix = currencySuffix(currency),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    modifier = Modifier.weight(1f),
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Ends", modifier = Modifier.width(96.dp))
-                AssistChip(
-                    onClick = { pickEnd = true },
-                    label = { Text(form.endDate?.let(::friendlyDate) ?: "Never") },
-                    leadingIcon = { Icon(Icons.Default.DateRange, contentDescription = null) },
-                )
+
+            EditorLabel("Category")
+            CategoryGrid(
+                categories.filter { it.type == form.type },
+                selected?.id,
+                onSelect = { id -> vm.update { it.copy(categoryId = id) } },
+            )
+
+            EditorLabel("Repeats")
+            RepeatPicker(form.frequency, form.every) { frequency, every ->
+                vm.update { it.copy(frequency = frequency, every = every) }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            EditorRow("Next date", "Missed dates are booked too if this is in the past.".takeIf { form.nextDate.isBefore(LocalDate.now()) }) {
+                TextButton(onClick = { pickNext = true }) { Text(friendlyDate(form.nextDate)) }
+            }
+            EditorRow("Ends") {
                 if (form.endDate != null) {
-                    TextButton(onClick = { vm.update { it.copy(endDate = null) } }) { Text("Clear") }
+                    IconButton(onClick = { vm.update { it.copy(endDate = null) } }) {
+                        Icon(Icons.Default.Close, contentDescription = "Never ends")
+                    }
                 }
+                TextButton(onClick = { pickEnd = true }) { Text(form.endDate?.let(::friendlyDate) ?: "Never") }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Active", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "Paused items are not booked.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            if (!vm.isNew) {
+                EditorRow("Active", "Paused items are not booked.") {
+                    Switch(checked = form.active, onCheckedChange = { v -> vm.update { it.copy(active = v) } })
                 }
-                Switch(checked = form.active, onCheckedChange = { v -> vm.update { it.copy(active = v) } })
             }
             Text(
-                "An entry is added automatically on each due date. If the next date is in the past, " +
-                    "the missed entries are added as well.",
+                "Booked automatically on each due date, so you never have to enter it again.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 12.dp),
             )
-            Button(
-                onClick = {
-                    scope.launch(Dispatchers.Main.immediate) {
-                        if (vm.save()) {
-                            messenger.show(if (vm.isNew) "Recurring item added" else "Recurring item saved")
-                            onDone()
-                        }
-                    }
-                },
-                enabled = form.valid,
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-            ) { Text("Save") }
-            Spacer(Modifier.height(16.dp))
         }
     }
 
@@ -339,6 +317,65 @@ fun RecurringEditorScreen(recurringId: Long, onDone: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun EditorLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 20.dp, bottom = 8.dp).semantics { heading() },
+    )
+}
+
+@Composable
+private fun EditorRow(label: String, hint: String? = null, control: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            if (hint != null) {
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        control()
+    }
+}
+
+private val repeatPresets = listOf(Frequency.WEEKLY to 1, Frequency.MONTHLY to 1, Frequency.MONTHLY to 3, Frequency.YEARLY to 1)
+
+/** One tap for the usual intervals; "Custom" opens a stepper for everything else. */
+@Composable
+private fun RepeatPicker(frequency: Frequency, every: Int, onChange: (Frequency, Int) -> Unit) {
+    var custom by rememberSaveable { mutableStateOf((frequency to every) !in repeatPresets) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        repeatPresets.forEach { (f, n) ->
+            FilterChip(
+                selected = !custom && f == frequency && n == every,
+                onClick = { custom = false; onChange(f, n) },
+                label = { Text(Recurrence.describe(f, n)) },
+            )
+        }
+        FilterChip(
+            selected = custom,
+            onClick = { custom = true },
+            label = { Text(if (custom) Recurrence.describe(frequency, every) else "Custom") },
+        )
+    }
+    if (custom) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Every", modifier = Modifier.padding(end = 4.dp))
+            IconButton(onClick = { onChange(frequency, (every - 1).coerceAtLeast(1)) }) {
+                Icon(Icons.Default.Remove, contentDescription = "Shorter interval")
+            }
+            Text(every.toString(), style = MaterialTheme.typography.titleMedium)
+            IconButton(onClick = { onChange(frequency, (every + 1).coerceAtMost(52)) }) {
+                Icon(Icons.Default.Add, contentDescription = "Longer interval")
+            }
+            Spacer(Modifier.width(4.dp))
+            FrequencyPicker(frequency, every) { onChange(it, every) }
+        }
     }
 }
 

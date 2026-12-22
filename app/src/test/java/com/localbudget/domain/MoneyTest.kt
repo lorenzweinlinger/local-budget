@@ -17,10 +17,15 @@ class MoneyTest {
     }
 
     @Test fun convertsToInput() {
-        assertEquals("12.5", Money.toInput(1250))
+        assertEquals("12.50", Money.toInput(1250))
         assertEquals("12", Money.toInput(1200))
         assertEquals("12.05", Money.toInput(1205))
         assertEquals("0", Money.toInput(0))
+    }
+
+    @Test fun symbolGoesWhereTheLocaleExpectsIt() {
+        assertEquals("€12.5", Money.withSymbol("12.5", "EUR", java.util.Locale.US))
+        assertEquals("12,5\u00A0€", Money.withSymbol("12,5", "EUR", java.util.Locale.GERMANY))
     }
 
     @Test fun formats() {

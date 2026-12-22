@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import com.localbudget.domain.Frequency
+import com.localbudget.domain.Period
 import com.localbudget.domain.Recurrence
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -104,6 +105,42 @@ class BudgetRepository(private val db: BudgetDatabase) {
         )
     }
 
+    /** Entries of one category (null = uncategorized) in a date range. */
+    fun entriesInCategory(type: EntryType, categoryId: Long?, from: LocalDate, to: LocalDate): List<Entry> =
+        entries(from, to).filter { it.type == type && it.categoryId == categoryId }
+
+    /** Things that were entered by hand at least twice since [since] with the same amount, most frequent first. */
+    fun quickFills(type: EntryType, since: LocalDate, limit: Int = 6): List<QuickFill> {
+        val categories = categories().associateBy { it.id }
+        return read.rawQuery(
+            """
+            SELECT amount, TRIM(note), category_id FROM entries
+            WHERE type = ? AND date >= ? AND recurring_id IS NULL AND category_id IS NOT NULL
+            GROUP BY amount, TRIM(note) COLLATE NOCASE, category_id HAVING COUNT(*) >= 2
+            ORDER BY COUNT(*) DESC, MAX(date) DESC LIMIT $limit
+            """.trimIndent(),
+            arrayOf(type.code.toString(), since.toEpochDay().toString()),
+        ).use { c ->
+            c.mapRows { row -> categories[row.getLong(2)]?.let { QuickFill(row.getLong(0), row.getString(1), it) } }
+        }.filterNotNull()
+    }
+
+    /** Notes used before that contain [text], most used first. */
+    fun noteSuggestions(type: EntryType, text: String, limit: Int = 8): List<NoteSuggestion> {
+        val query = text.trim()
+        val pattern = "%" + query.replace("%", "").replace("_", "") + "%"
+        // With a single MAX(), SQLite takes the other columns from that (most recent) row.
+        return read.rawQuery(
+            """
+            SELECT TRIM(note), category_id, MAX(date) FROM entries
+            WHERE type = ? AND TRIM(note) <> '' AND note LIKE ? AND recurring_id IS NULL
+            GROUP BY TRIM(note) COLLATE NOCASE ORDER BY COUNT(*) DESC, MAX(date) DESC LIMIT $limit
+            """.trimIndent(),
+            arrayOf(type.code.toString(), pattern),
+        ).use { c -> c.mapRows { NoteSuggestion(it.getString(0), it.getLongOrNull(1)) } }
+            .filter { !it.note.equals(query, ignoreCase = true) }
+    }
+
     fun entry(id: Long): Entry? = queryEntries("WHERE e.id = ?", arrayOf(id.toString())).firstOrNull()
 
     fun entryCount(): Int = read.rawQuery("SELECT COUNT(*) FROM entries", null)
@@ -200,6 +237,12 @@ class BudgetRepository(private val db: BudgetDatabase) {
         }
     }
 
+    /** Expenses in a date range that were booked by a recurring item. */
+    fun recurringExpenses(from: LocalDate, to: LocalDate): Long = read.rawQuery(
+        "SELECT COALESCE(SUM(amount), 0) FROM entries WHERE type = 0 AND recurring_id IS NOT NULL AND date BETWEEN ? AND ?",
+        arrayOf(from.toEpochDay().toString(), to.toEpochDay().toString()),
+    ).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+
     /** Expense totals per day (only days that have expenses). */
     fun dailyExpenses(from: LocalDate, to: LocalDate): Map<LocalDate, Long> = read.rawQuery(
         "SELECT date, SUM(amount) FROM entries WHERE type = 0 AND date BETWEEN ? AND ? GROUP BY date",
@@ -237,6 +280,24 @@ class BudgetRepository(private val db: BudgetDatabase) {
                 )
             }
         }
+    }
+
+    /** Occurrences of active recurring items that are not booked yet, up to and including [until], soonest first. */
+    fun dueBills(type: EntryType, until: LocalDate): List<DueBill> =
+        recurring().filter { it.active && it.type == type }.flatMap { item ->
+            Recurrence.dueOccurrences(item.startDate, item.frequency, item.every, item.postedCount, item.endDate, until)
+                .map { DueBill(item, it) }
+        }.sortedBy { it.date }
+
+    /** Where the overall budget stands in [period], or null if no budget is set. */
+    fun budgetStatus(settings: AppSettings, period: Period, today: LocalDate = LocalDate.now()): BudgetStatus? {
+        if (settings.monthlyBudget <= 0) return null
+        return BudgetStatus(
+            budget = settings.monthlyBudget,
+            spent = totals(period.start, period.endInclusive).expense,
+            billsDue = dueBills(EntryType.EXPENSE, period.endInclusive).sumOf { it.item.amount },
+            daysLeft = period.daysLeft(today),
+        )
     }
 
     fun recurring(id: Long): Recurring? = recurring().firstOrNull { it.id == id }

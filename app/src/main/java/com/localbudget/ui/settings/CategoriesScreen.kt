@@ -69,6 +69,9 @@ import com.localbudget.domain.Money
 import com.localbudget.ui.LocalMessenger
 import com.localbudget.ui.appContainer
 import com.localbudget.ui.components.CategoryBadge
+import com.localbudget.ui.components.currencyPrefix
+import com.localbudget.ui.components.currencySuffix
+import com.localbudget.ui.components.isAmountInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -142,7 +145,12 @@ fun CategoriesScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun CategoryDialog(initial: Category, currency: String, onDismiss: () -> Unit) {
+internal fun CategoryDialog(
+    initial: Category,
+    currency: String,
+    onDismiss: () -> Unit,
+    onDeleted: () -> Unit = {},
+) {
     val container = appContainer()
     val messenger = LocalMessenger.current
     val scope = rememberCoroutineScope()
@@ -177,6 +185,7 @@ private fun CategoryDialog(initial: Category, currency: String, onDismiss: () ->
                         container.repository.deleteCategory(initial.id)
                         messenger.show("Category deleted")
                         onDismiss()
+                        onDeleted()
                     }
                 }) { Text("Delete") }
             },
@@ -245,9 +254,10 @@ private fun CategoryDialog(initial: Category, currency: String, onDismiss: () ->
                 if (initial.type == EntryType.EXPENSE) {
                     OutlinedTextField(
                         value = budget,
-                        onValueChange = { v -> if (v.isEmpty() || v.matches(Regex("""\d{0,9}([.,]\d{0,2})?"""))) budget = v },
+                        onValueChange = { v -> if (isAmountInput(v)) budget = v },
                         label = { Text("Monthly budget (optional)") },
-                        prefix = { Text(Money.symbol(currency) + " ") },
+                        prefix = currencyPrefix(currency),
+                        suffix = currencySuffix(currency),
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth(),

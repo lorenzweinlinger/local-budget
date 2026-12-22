@@ -57,9 +57,10 @@ object BudgetWidget {
         val views = RemoteViews(context.packageName, R.layout.widget_budget)
         views.setTextViewText(R.id.widget_period, Periods.label(period))
 
-        if (budget > 0) {
-            val left = budget - totals.expense
-            val daysLeft = period.daysLeft(today).coerceAtLeast(1)
+        // Same calculation as the overview: bills still due this month are already set aside.
+        val status = container.repository.budgetStatus(settings, period, today)
+        if (status != null) {
+            val left = status.left
             if (left >= 0) {
                 views.setTextViewText(R.id.widget_headline, Money.format(left, currency))
                 views.setTextViewText(R.id.widget_headline_label, context.getString(R.string.widget_left))
@@ -69,7 +70,7 @@ object BudgetWidget {
                         R.string.widget_detail_budget,
                         Money.format(totals.expense, currency),
                         Money.format(budget, currency),
-                        Money.format(left / daysLeft, currency),
+                        Money.format(status.perDay, currency),
                     ),
                 )
             } else {
@@ -85,7 +86,7 @@ object BudgetWidget {
                 )
             }
             views.setViewVisibility(R.id.widget_progress, View.VISIBLE)
-            val progress = ((totals.expense * 1000) / budget).coerceIn(0, 1000).toInt()
+            val progress = (((status.spent + status.billsDue) * 1000) / budget).coerceIn(0, 1000).toInt()
             views.setProgressBar(R.id.widget_progress, 1000, progress, false)
         } else {
             views.setTextViewText(R.id.widget_headline, Money.format(totals.expense, currency))

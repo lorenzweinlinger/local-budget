@@ -1,6 +1,7 @@
 package com.localbudget.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -28,10 +30,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.background
 
 data class Slice(val color: Color, val value: Long)
 
@@ -78,44 +81,47 @@ fun DonutChart(
     }
 }
 
-data class BarGroup(val label: String, val income: Long, val expense: Long, val highlighted: Boolean)
+/** One column group; [values] has one bar per series and [offset] says which month it is. */
+data class BarGroup(val label: String, val values: List<Long>, val offset: Int)
 
-/** Side-by-side income/expense bars per period. */
+/** Bars per month. The month at [selectedOffset] is highlighted; tapping another one calls [onSelect]. */
 @Composable
-fun IncomeExpenseBars(
+fun MonthBars(
     groups: List<BarGroup>,
-    incomeColor: Color,
-    expenseColor: Color,
+    colors: List<Color>,
+    selectedOffset: Int,
+    onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    chartHeight: Dp = 140.dp,
+    chartHeight: Dp = 110.dp,
 ) {
-    val max = groups.maxOfOrNull { maxOf(it.income, it.expense) }?.coerceAtLeast(1) ?: 1
-    Column(modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(chartHeight),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            groups.forEach { g ->
+    val max = groups.maxOfOrNull { it.values.maxOrNull() ?: 0L }?.coerceAtLeast(1) ?: 1
+    Row(modifier.fillMaxWidth()) {
+        groups.forEach { g ->
+            val selected = g.offset == selectedOffset
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (selected) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent)
+                    .selectable(selected = selected, role = Role.Tab) { onSelect(g.offset) }
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxHeight().weight(1f),
-                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.height(chartHeight),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    Bar(g.income.toFloat() / max, incomeColor.copy(alpha = if (g.highlighted) 1f else 0.55f))
-                    Spacer(Modifier.width(3.dp))
-                    Bar(g.expense.toFloat() / max, expenseColor.copy(alpha = if (g.highlighted) 1f else 0.55f))
+                    g.values.forEachIndexed { i, value ->
+                        Bar(value.toFloat() / max, colors[i], width = if (g.values.size == 1) 22.dp else 12.dp)
+                    }
                 }
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-            groups.forEach { g ->
                 Text(
                     g.label,
-                    modifier = Modifier.weight(1f),
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (g.highlighted) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -123,12 +129,12 @@ fun IncomeExpenseBars(
 }
 
 @Composable
-private fun Bar(fraction: Float, color: Color) {
+private fun Bar(fraction: Float, color: Color, width: Dp) {
     Box(
         Modifier
-            .width(12.dp)
-            .fillMaxHeight(fraction.coerceIn(0.01f, 1f))
-            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+            .width(width)
+            .fillMaxHeight(fraction.coerceIn(0.015f, 1f))
+            .clip(RoundedCornerShape(4.dp))
             .background(color),
     )
 }
@@ -169,6 +175,13 @@ fun PaceChart(
                 moveTo(x(0), y(cumulative[0]))
                 cumulative.forEachIndexed { index, value -> lineTo(x(index), y(value)) }
             }
+            val area = Path().apply {
+                addPath(path)
+                lineTo(x(cumulative.lastIndex), h)
+                lineTo(x(0), h)
+                close()
+            }
+            drawPath(area, lineColor.copy(alpha = 0.12f))
             drawPath(path, lineColor, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
             drawCircle(lineColor, 5.dp.toPx(), Offset(x(cumulative.lastIndex), y(cumulative.last())))
         }

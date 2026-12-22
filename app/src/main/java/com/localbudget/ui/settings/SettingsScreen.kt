@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -56,7 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.localbudget.AppContainer
@@ -65,12 +63,13 @@ import com.localbudget.data.ScreenTransition
 import com.localbudget.domain.Money
 import com.localbudget.ui.LocalMessenger
 import com.localbudget.ui.appContainer
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.localbudget.ui.components.BudgetDialog
 import java.time.LocalDate
 import java.util.Currency
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(onBack: () -> Unit, onOpenCategories: () -> Unit) {
@@ -253,33 +252,6 @@ private fun SettingsRow(icon: ImageVector, title: String, value: String, onClick
         leadingContent = { Icon(icon, contentDescription = null) },
         headlineContent = { Text(title) },
         supportingContent = { Text(value) },
-    )
-}
-
-@Composable
-private fun BudgetDialog(initial: Long, currency: String, onDismiss: () -> Unit, onSave: (Long) -> Unit) {
-    var text by remember { mutableStateOf(if (initial > 0) Money.toInput(initial) else "") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Monthly budget") },
-        text = {
-            Column {
-                Text(
-                    "How much do you want to spend at most per month? Leave empty for no budget.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { v -> if (v.isEmpty() || v.matches(Regex("""\d{0,9}([.,]\d{0,2})?"""))) text = v },
-                    prefix = { Text(Money.symbol(currency) + " ") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = { onSave(Money.parse(text) ?: 0L) }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 

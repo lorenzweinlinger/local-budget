@@ -10,13 +10,13 @@ A simple, private budget tracker for Android. Open the app, type an amount, pick
 
 | | |
 |---|---|
-| **Fast entry** | Big number pad, expense/income toggle, category chips, optional note and date. The last used category is preselected. |
-| **Overview** | Balance, income and expenses for the current month, budget progress, *“€X/day left for N days”*, upcoming bills, recent entries. |
-| **Monthly budget** | Overall monthly budget plus optional per-category budgets with progress bars (turn red when exceeded). |
+| **Fast entry** | The **+** button is in the same place on every tab. Big number pad, category grid with fixed positions, note and date in one row. Shows what the purchase leaves in your budget, offers frequent entries for one-tap filling and suggests notes you used before. |
+| **Overview** | *Left to spend* with the amount per day, income, expenses and balance of the month, bills due soon, category budgets, recent entries. |
+| **Monthly budget** | Overall monthly budget plus optional per-category budgets. Money for recurring bills still due this month is set aside, so what is “left” is really free. |
 | **Custom budget month** | Start your budget month on any day (1–28), e.g. on payday. |
 | **Recurring items / monthly billing** | Rent, subscriptions, insurance, salary… weekly, monthly, quarterly, yearly or every *N* weeks/months/years, with optional end date and pause switch. Due entries are booked automatically (with catch-up if you didn't open the app for a while). Shows your fixed costs per month. You can also tick *Repeat monthly* while adding a normal entry. |
-| **History** | Browse by month, filter expenses/income, full-text search over notes & categories, swipe to delete (with undo), tap to edit. |
-| **Statistics** | Donut chart per category, spending pace vs. budget, projected month total, last 6 months income vs. expenses, savings rate. |
+| **History** | Browse by month, tap the income or expense total to filter, full-text search over notes & categories. Tap an entry to edit, long-press to copy or delete it (with undo). |
+| **Statistics** | Six months of income vs. expenses (tap a month to open it), donut chart per category, spending pace vs. budget and a month-end projection that counts bills only once. Tap a category for its trend and entries. |
 | **Categories** | Emoji + colour, add/edit/delete; deleting keeps the entries as “Uncategorized”. |
 | **Home screen widget** | Shows what's left of your budget (or what you spent) and has **− Expense / + Income** buttons that jump straight to the number pad. |
 | **App shortcuts** | Long-press the app icon → *Add expense* / *Add income*. |
@@ -43,6 +43,7 @@ Requires JDK 17+ and the Android SDK (Android Studio works out of the box).
 
 ```sh
 ./gradlew testDebugUnitTest   # unit + Robolectric UI tests
+SCREENSHOT_DIR=/tmp/shots ./gradlew testDebugUnitTest --tests '*ScreenshotTest*'   # render the screens to PNG
 ./gradlew assembleRelease     # app/build/outputs/apk/release/app-release.apk
 ```
 

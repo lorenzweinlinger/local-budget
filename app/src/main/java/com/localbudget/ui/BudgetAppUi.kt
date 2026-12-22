@@ -2,30 +2,36 @@ package com.localbudget.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PieChart
-import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -40,11 +46,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -63,6 +70,7 @@ import com.localbudget.data.EntryType
 import com.localbudget.data.ScreenTransition
 import com.localbudget.ui.bills.BillsScreen
 import com.localbudget.ui.bills.RecurringEditorScreen
+import com.localbudget.ui.category.CategoryDetailScreen
 import com.localbudget.ui.entry.EntryScreen
 import com.localbudget.ui.history.HistoryScreen
 import com.localbudget.ui.overview.OverviewScreen
@@ -70,8 +78,8 @@ import com.localbudget.ui.settings.CategoriesScreen
 import com.localbudget.ui.settings.SettingsScreen
 import com.localbudget.ui.stats.StatsScreen
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 object Routes {
@@ -81,9 +89,12 @@ object Routes {
     const val CATEGORIES = "categories"
     const val ENTRY = "entry?id={id}&type={type}"
     const val RECURRING = "recurring?id={id}"
+    /** Details of one category; id 0 = uncategorized. */
+    const val CATEGORY = "category?id={id}&type={type}"
 
     fun entry(id: Long = 0L, type: EntryType = EntryType.EXPENSE) = "entry?id=$id&type=${type.code}"
     fun recurring(id: Long = 0L) = "recurring?id=$id"
+    fun category(id: Long?, type: EntryType) = "category?id=${id ?: 0L}&type=${type.code}"
 }
 
 /** Shows snackbars that survive navigating away from the screen that triggered them. */
@@ -106,13 +117,14 @@ val LocalMessenger = staticCompositionLocalOf<Messenger> { error("No Messenger p
 private data class Tab(val label: String, val icon: ImageVector, val tag: String)
 
 private val tabs = listOf(
-    Tab("Overview", Icons.Default.Home, "tab_overview"),
+    Tab("Home", Icons.Default.Home, "tab_overview"),
     Tab("History", Icons.AutoMirrored.Filled.List, "tab_history"),
     Tab("Stats", Icons.Default.PieChart, "tab_stats"),
-    Tab("Recurring", Icons.Default.Autorenew, "tab_recurring"),
+    Tab("Bills", Icons.Default.Autorenew, "tab_recurring"),
 )
 private const val PAGE_OVERVIEW = 0
 private const val PAGE_HISTORY = 1
+private const val PAGE_STATS = 2
 private const val PAGE_BILLS = 3
 
 @Composable
@@ -147,10 +159,10 @@ fun BudgetAppUi(launchAction: StateFlow<String?>, onLaunchActionHandled: () -> U
         Scaffold(
             contentWindowInsets = WindowInsets(0),
             snackbarHost = {
-                // On the tab pages, keep the snackbar above the bottom bar and the floating "Add" button.
+                // On the tab pages, keep the snackbar above the bottom bar.
                 SnackbarHost(
                     snackbar,
-                    modifier = Modifier.navigationBarsPadding().padding(bottom = if (onMain) 156.dp else 0.dp),
+                    modifier = Modifier.navigationBarsPadding().padding(bottom = if (onMain) 80.dp else 0.dp),
                 )
             },
         ) { padding ->
@@ -193,6 +205,20 @@ fun BudgetAppUi(launchAction: StateFlow<String?>, onLaunchActionHandled: () -> U
                         onDone = { nav.popBackStack() },
                     )
                 }
+                composable(
+                    Routes.CATEGORY,
+                    arguments = listOf(
+                        navArgument("id") { type = NavType.LongType; defaultValue = 0L },
+                        navArgument("type") { type = NavType.IntType; defaultValue = EntryType.EXPENSE.code },
+                    ),
+                ) { entry ->
+                    CategoryDetailScreen(
+                        categoryId = entry.arguments?.getLong("id")?.takeIf { it > 0 },
+                        type = EntryType.of(entry.arguments?.getInt("type") ?: 0),
+                        onBack = { nav.popBackStack() },
+                        onOpenEntry = { nav.navigate(Routes.entry(id = it)) },
+                    )
+                }
                 composable(Routes.SETTINGS) {
                     SettingsScreen(
                         onBack = { nav.popBackStack() },
@@ -222,6 +248,9 @@ private fun MainPages(
     navigate: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val periodOffset = appContainer().periodOffset
+    // The overview always shows the current month, so what it links to should as well.
+    val resetMonth = { periodOffset.value = 0 }
     // Re-created from [initialPage] whenever the pages come back from an editor, so the tab the
     // user left from is shown again (rather than whatever the pager saved while leaving).
     val pager = remember { PagerState(currentPage = initialPage, pageCount = { tabs.size }) }
@@ -270,18 +299,20 @@ private fun MainPages(
                 CompositionLocalProvider(LocalBringIntoViewSpec provides pageBringIntoView) {
                     when (page) {
                         PAGE_OVERVIEW -> OverviewScreen(
-                            onAddEntry = { navigate(Routes.entry()) },
                             onOpenEntry = { navigate(Routes.entry(id = it)) },
-                            onOpenRecurring = { navigate(Routes.recurring(it)) },
-                            onShowHistory = { goToPage(PAGE_HISTORY) },
+                            onOpenCategory = {
+                                resetMonth()
+                                navigate(Routes.category(it.id, it.type))
+                            },
+                            onShowHistory = { resetMonth(); goToPage(PAGE_HISTORY) },
+                            onShowStats = { resetMonth(); goToPage(PAGE_STATS) },
                             onShowBills = { goToPage(PAGE_BILLS) },
                             onOpenSettings = { navigate(Routes.SETTINGS) },
                         )
-                        PAGE_HISTORY -> HistoryScreen(
-                            onAddEntry = { navigate(Routes.entry()) },
-                            onOpenEntry = { navigate(Routes.entry(id = it)) },
+                        PAGE_HISTORY -> HistoryScreen(onOpenEntry = { navigate(Routes.entry(id = it)) })
+                        PAGE_STATS -> StatsScreen(
+                            onOpenCategory = { category, type -> navigate(Routes.category(category?.id, type)) },
                         )
-                        2 -> StatsScreen()
                         else -> BillsScreen(
                             onAdd = { navigate(Routes.recurring()) },
                             onOpen = { navigate(Routes.recurring(it)) },
@@ -292,11 +323,23 @@ private fun MainPages(
         }
         NavigationBar {
             tabs.forEachIndexed { index, tab ->
+                // Adding an entry is what the app is for: always in the same place, under the thumb.
+                if (index == tabs.size / 2) {
+                    Box(Modifier.weight(1f).height(80.dp), contentAlignment = Alignment.Center) {
+                        FloatingActionButton(
+                            onClick = { navigate(Routes.entry()) },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+                            modifier = Modifier.testTag("add_entry"),
+                        ) { Icon(Icons.Default.Add, contentDescription = "Add entry") }
+                    }
+                }
                 NavigationBarItem(
                     selected = pager.currentPage == index,
                     onClick = { goToPage(index) },
                     icon = { Icon(tab.icon, contentDescription = null) },
-                    label = { Text(tab.label) },
+                    label = { Text(tab.label, maxLines = 1, softWrap = false) },
                     modifier = Modifier.testTag(tab.tag),
                 )
             }

@@ -9,17 +9,17 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -41,16 +41,18 @@ import com.localbudget.AppContainer
 import com.localbudget.data.EntryType
 import com.localbudget.data.Recurring
 import com.localbudget.domain.Money
+import com.localbudget.domain.Periods
 import com.localbudget.domain.Recurrence
 import com.localbudget.ui.appViewModel
 import com.localbudget.ui.components.CategoryBadge
 import com.localbudget.ui.components.EmptyState
-import com.localbudget.ui.components.LabeledAmount
+import com.localbudget.ui.components.SectionCard
 import com.localbudget.ui.components.SectionHeader
 import com.localbudget.ui.components.amountColor
 import com.localbudget.ui.components.dueLabel
+import com.localbudget.ui.components.groupedRow
 import com.localbudget.ui.components.signedAmount
-import com.localbudget.ui.theme.LocalMoneyColors
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -63,6 +65,8 @@ data class BillsState(
     val currency: String = "EUR",
     val expenses: List<Recurring> = emptyList(),
     val income: List<Recurring> = emptyList(),
+    /** Bills not booked yet in the current month. */
+    val stillDue: Long = 0,
 ) {
     val monthlyCosts: Long get() = expenses.filter { it.active }.sumOf { it.monthlyEquivalent }
     val monthlyIncome: Long get() = income.filter { it.active }.sumOf { it.monthlyEquivalent }
@@ -73,13 +77,17 @@ class BillsViewModel(container: AppContainer) : ViewModel() {
 
     val state: StateFlow<BillsState> = combine(repo.version, container.settings.state) { _, settings ->
         val all = repo.recurring().sortedWith(
-            compareBy<Recurring>({ !it.active }, { it.nextDate ?: java.time.LocalDate.MAX }),
+            compareBy<Recurring>({ !it.active }, { it.nextDate ?: LocalDate.MAX }),
         )
         BillsState(
             loaded = true,
             currency = settings.currency,
             expenses = all.filter { it.type == EntryType.EXPENSE },
             income = all.filter { it.type == EntryType.INCOME },
+            stillDue = repo.dueBills(
+                EntryType.EXPENSE,
+                Periods.containing(LocalDate.now(), settings.periodStartDay).endInclusive,
+            ).sumOf { it.item.amount },
         )
     }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BillsState())
 }
@@ -90,23 +98,31 @@ fun BillsScreen(onAdd: () -> Unit, onOpen: (Long) -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Recurring") }) },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onAdd,
-                modifier = Modifier.testTag("add_recurring"),
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("New") },
+        topBar = {
+            TopAppBar(
+                title = { Text("Bills & income") },
+                actions = {
+                    FilledTonalButton(
+                        onClick = onAdd,
+                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                        modifier = Modifier.padding(end = 12.dp).testTag("add_recurring"),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                        Text("New")
+                    }
+                },
             )
         },
     ) { padding ->
         if (!state.loaded) return@Scaffold
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(bottom = 96.dp),
+            contentPadding = PaddingValues(bottom = 24.dp),
         ) {
-            item { SummaryCard(state) }
-            if (state.expenses.isEmpty() && state.income.isEmpty()) {
+            if (state.expenses.isNotEmpty() || state.income.isNotEmpty()) {
+                item { SummaryCard(state) }
+            } else {
                 item {
                     EmptyState(
                         title = "No recurring items",
@@ -117,11 +133,15 @@ fun BillsScreen(onAdd: () -> Unit, onOpen: (Long) -> Unit) {
             }
             if (state.expenses.isNotEmpty()) {
                 item { SectionHeader("Bills & subscriptions") }
-                items(state.expenses, key = { it.id }) { RecurringRow(it, state.currency) { onOpen(it.id) } }
+                itemsIndexed(state.expenses, key = { _, it -> it.id }) { i, item ->
+                    RecurringRow(item, state.currency, Modifier.groupedRow(i, state.expenses.size).clickable { onOpen(item.id) })
+                }
             }
             if (state.income.isNotEmpty()) {
-                item { SectionHeader("Income") }
-                items(state.income, key = { it.id }) { RecurringRow(it, state.currency) { onOpen(it.id) } }
+                item { SectionHeader("Regular income") }
+                itemsIndexed(state.income, key = { _, it -> it.id }) { i, item ->
+                    RecurringRow(item, state.currency, Modifier.groupedRow(i, state.income.size).clickable { onOpen(item.id) })
+                }
             }
         }
     }
@@ -129,52 +149,31 @@ fun BillsScreen(onAdd: () -> Unit, onOpen: (Long) -> Unit) {
 
 @Composable
 private fun SummaryCard(state: BillsState) {
-    val colors = LocalMoneyColors.current
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Text(
-                "Per month (approx.)",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            Spacer(Modifier.height(8.dp))
-            Row {
-                LabeledAmount(
-                    "Fixed costs",
-                    Money.format(state.monthlyCosts, state.currency),
-                    MaterialTheme.colorScheme.onSecondaryContainer,
-                    MaterialTheme.typography.titleMedium,
-                    Modifier.weight(1f),
-                )
-                LabeledAmount(
-                    "Fixed income",
-                    Money.format(state.monthlyIncome, state.currency),
-                    colors.income,
-                    MaterialTheme.typography.titleMedium,
-                    Modifier.weight(1f),
-                )
-            }
+    fun money(cents: Long) = Money.format(cents, state.currency)
+    val content = MaterialTheme.colorScheme.onSecondaryContainer
+    SectionCard(color = MaterialTheme.colorScheme.secondaryContainer) {
+        Text("Fixed costs per month", style = MaterialTheme.typography.titleSmall, color = content)
+        Text(
+            money(state.monthlyCosts),
+            style = MaterialTheme.typography.displaySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = content,
+            maxLines = 1,
+        )
+        val details = buildList {
+            if (state.stillDue > 0) add("${money(state.stillDue)} still to be booked this month")
             if (state.monthlyIncome > 0) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Left after fixed costs: " + Money.format(state.monthlyIncome - state.monthlyCosts, state.currency),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
+                add("${money(state.monthlyIncome - state.monthlyCosts)} left of ${money(state.monthlyIncome)} fixed income")
             }
         }
+        details.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = content) }
     }
 }
 
 @Composable
-private fun RecurringRow(item: Recurring, currency: String, onClick: () -> Unit) {
+private fun RecurringRow(item: Recurring, currency: String, modifier: Modifier) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
+        modifier = modifier
             .alpha(if (item.active) 1f else 0.5f)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -187,7 +186,7 @@ private fun RecurringRow(item: Recurring, currency: String, onClick: () -> Unit)
             val status = when {
                 !item.active -> "Paused"
                 next == null -> "Ended"
-                else -> "Next: " + dueLabel(next)
+                else -> dueLabel(next)
             }
             Text(
                 Recurrence.describe(item.frequency, item.every) + " · " + status,
