@@ -91,7 +91,13 @@ class OverviewViewModel(private val container: AppContainer) : ViewModel() {
     val state: StateFlow<OverviewState> =
         combine(container.repository.version, container.settings.state) { _, settings -> load(settings) }
             .flowOn(Dispatchers.IO)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OverviewState())
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initialState())
+
+    /** The title is known before anything is loaded, so it is there from the first frame. */
+    private fun initialState(): OverviewState {
+        val startDay = container.settings.state.value.periodStartDay
+        return OverviewState(periodLabel = Periods.label(Periods.containing(LocalDate.now(), startDay)))
+    }
 
     private fun load(settings: AppSettings): OverviewState {
         val repo = container.repository
